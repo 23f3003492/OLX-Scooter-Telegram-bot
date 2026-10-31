@@ -1,19 +1,98 @@
 
-      - name: Compare HTTP response behavior
-        continue-on-error: true
-        run: |
-          echo "=== Homepage GET ==="
-          curl -L -sS \
-            --connect-timeout 5 \
-            --max-time 15 \
-            -o /dev/null \
-            -w 'HTTP: %{http_code} | Time: %{time_total}s | Bytes: %{size_download}\n' \
-            https://www.olx.in/ || true
+name: Diagnose OLX Connectivity
 
-          echo "=== Scooter search HEAD ==="
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check environment
+        run: |
+          echo "=== CURL VERSION ==="
+          curl --version
+
+          echo "=== PYTHON VERSION ==="
+          python3 --version
+
+      - name: Test general connectivity
+        run: |
+          echo "=== GOOGLE HEAD ==="
           curl -I -L -sS \
             --connect-timeout 5 \
             --max-time 15 \
             -o /dev/null \
             -w 'HTTP: %{http_code} | Time: %{time_total}s\n' \
-            "https://www.olx.in/gafoor-nagar_g5327858/scooters_c1413?sorting=desc-date" || true
+            "https://www.google.com/"
+
+      - name: Test OLX homepage HEAD
+        continue-on-error: true
+        run: |
+          echo "=== OLX HOMEPAGE HEAD ==="
+          curl -I -L -sS \
+            --connect-timeout 5 \
+            --max-time 20 \
+            -o /dev/null \
+            -w 'HTTP: %{http_code} | Time: %{time_total}s\n' \
+            "https://www.olx.in/"
+
+      - name: Test OLX homepage GET
+        continue-on-error: true
+        run: |
+          echo "=== OLX HOMEPAGE GET ==="
+          curl -L -sS \
+            --connect-timeout 5 \
+            --max-time 20 \
+            -o /dev/null \
+            -w 'HTTP: %{http_code} | Time: %{time_total}s | Bytes: %{size_download}\n' \
+            "https://www.olx.in/"
+
+      - name: Test scooter search HEAD
+        continue-on-error: true
+        run: |
+          echo "=== SCOOTER SEARCH HEAD ==="
+          curl -I -L -sS \
+            --connect-timeout 5 \
+            --max-time 20 \
+            -o /dev/null \
+            -w 'HTTP: %{http_code} | Time: %{time_total}s\n' \
+            "https://www.olx.in/gafoor-nagar_g5327858/scooters_c1413?sorting=desc-date"
+
+      - name: Test OLX TCP and TLS
+        run: |
+          python3 - <<'PY'
+          import socket
+          import ssl
+          import time
+
+          host = "www.olx.in"
+          start = time.monotonic()
+
+          try:
+              with socket.create_connection(
+                  (host, 443), timeout=10
+              ) as sock:
+                  print("TCP connected")
+
+                  context = ssl.create_default_context()
+
+                  with context.wrap_socket(
+                      sock, server_hostname=host
+                  ) as secure:
+                      print("TLS:", secure.version())
+                      print(
+                          "Elapsed:",
+                          round(time.monotonic() - start, 2),
+                          "seconds"
+                      )
+
+          except Exception as exc:
+              print(type(exc).__name__, str(exc))
+              raise
+          PY
