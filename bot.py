@@ -90,8 +90,10 @@ def item_id(url):
 def fetch_page():
     print("Fetching OLX page using curl...", flush=True)
 
+    
     command = [
         "curl",
+        "--http1.1",
         "-L",
         "-sS",
         "--connect-timeout", "10",
@@ -101,6 +103,7 @@ def fetch_page():
         "-w", "\n__HTTP_STATUS__:%{http_code}",
         URL
     ]
+
 
     try:
         result = subprocess.run(
