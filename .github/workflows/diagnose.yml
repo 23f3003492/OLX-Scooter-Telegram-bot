@@ -96,3 +96,15 @@ jobs:
               print(type(exc).__name__, str(exc))
               raise
           PY
+
+      - name: Test scooter search GET
+        continue-on-error: true
+        run: |
+          echo "=== SCOOTER SEARCH GET ==="
+
+          curl -L -sS \
+            --connect-timeout 10 \
+            --max-time 30 \
+            -o /dev/null \
+            -w 'HTTP: %{http_code} | Time: %{time_total}s | Bytes: %{size_download}\n' \
+            "https://www.olx.in/gafoor-nagar_g5327858/scooters_c1413?sorting=desc-date"
