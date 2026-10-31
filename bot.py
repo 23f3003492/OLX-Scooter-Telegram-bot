@@ -1,7 +1,15 @@
 
 """
-OLX scooter listing monitor with Telegram notifications.
-Checks listings, filters by price, and prevents duplicate alerts.
+OLX Scooter Monitor - Telegram Alerts
+Checks the configured listing page and alerts for new scooters.
+
+Configuration:
+    OLX_URL
+    MAX_PRICE
+    TELEGRAM_BOT_TOKEN
+    TELEGRAM_CHAT_ID
+    STATE_FILE
+    DRY_RUN
 """
 
 import json
@@ -19,24 +27,19 @@ import requests
 from bs4 import BeautifulSoup
 
 
-# Configuration
 URL = os.getenv(
     "OLX_URL",
     "https://www.olx.in/gafoor-nagar_g5327858/scooters_c1413?sorting=desc-date"
 )
 
 MAX_PRICE = int(os.getenv("MAX_PRICE", "30000"))
+
 STATE = Path(os.getenv("STATE_FILE", "seen.json"))
 
 DRY_RUN = os.getenv("DRY_RUN", "false").lower() == "true"
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 CHAT = os.getenv("TELEGRAM_CHAT_ID", "")
-
-USER_AGENT = (
-    "ScooterListingMonitor/1.0 "
-    "(personal low-frequency monitor)"
-)
 
 
 def price_from_text(text):
@@ -65,7 +68,6 @@ def price_from_text(text):
 
 def item_id(url):
     parsed = urlparse(url)
-
     hostname = (parsed.hostname or "").lower()
 
     if hostname != "olx.in" and not hostname.endswith(".olx.in"):
@@ -81,41 +83,31 @@ def item_id(url):
         or re.search(r"/(\d{8,})(?:/|$)", path)
     )
 
-    if match:
-        return match.group(1)
-
-    return path.rstrip("/")
+    return match.group(1) if match else path.rstrip("/")
 
 
 def fetch_page():
-    print("Fetching OLX page using curl...", flush=True)
+    print("Fetching OLX page...", flush=True)
 
-    
     command = [
         "curl",
-        "--http1.1",
         "-L",
         "-sS",
         "--connect-timeout", "10",
-        "--max-time", "40",
-        "-A", USER_AGENT,
-        "-H", "Accept: text/html",
+        "--max-time", "30",
         "-w", "\n__HTTP_STATUS__:%{http_code}",
         URL
     ]
-
 
     try:
         result = subprocess.run(
             command,
             capture_output=True,
-            timeout=50,
+            timeout=40,
             check=False
         )
-
     except subprocess.TimeoutExpired:
-        raise RuntimeError("curl request timed out")
-
+        raise RuntimeError("OLX curl request timed out")
     except FileNotFoundError:
         raise RuntimeError("curl executable not found")
 
@@ -135,21 +127,17 @@ def fetch_page():
     marker = "\n__HTTP_STATUS__:"
 
     if marker not in output:
-        raise RuntimeError("Could not determine HTTP status")
+        raise RuntimeError("HTTP status missing from response")
 
     html, status_text = output.rsplit(marker, 1)
-
-    try:
-        status = int(status_text.strip())
-    except ValueError:
-        raise RuntimeError("Invalid HTTP status received")
+    status = int(status_text.strip())
 
     print(f"OLX HTTP status: {status}", flush=True)
     print(f"HTML size: {len(html)} characters", flush=True)
 
     if status in (401, 403, 429):
         raise RuntimeError(
-            f"OLX denied automated access: HTTP {status}"
+            f"OLX denied access: HTTP {status}"
         )
 
     if status != 200:
@@ -165,12 +153,10 @@ def fetch_page():
 
 def parse(html, base=URL):
     soup = BeautifulSoup(html, "html.parser")
-
     found = {}
 
     for anchor in soup.find_all("a", href=True):
         link = urljoin(base, anchor["href"]).split("?")[0]
-
         uid = item_id(link)
 
         if not uid:
@@ -203,7 +189,6 @@ def parse(html, base=URL):
 
         if not title or len(title) > 180:
             image = anchor.find("img", alt=True)
-
             title = (
                 image.get("alt", "")
                 if image else "Scooter listing"
@@ -231,15 +216,11 @@ def send_message(message):
 
     if not TOKEN or not CHAT:
         raise RuntimeError(
-            "TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID missing"
+            "Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID"
         )
 
-    api_url = (
-        f"https://api.telegram.org/bot{TOKEN}/sendMessage"
-    )
-
     response = requests.post(
-        api_url,
+        f"https://api.telegram.org/bot{TOKEN}/sendMessage",
         json={
             "chat_id": CHAT,
             "text": message,
@@ -266,9 +247,7 @@ def save_state(seen):
         ).isoformat()
     }
 
-    STATE.parent.mkdir(
-        parents=True, exist_ok=True
-    )
+    STATE.parent.mkdir(parents=True, exist_ok=True)
 
     temporary = STATE.with_name(STATE.name + ".tmp")
 
@@ -288,17 +267,13 @@ def main():
     print(f"Dry run: {DRY_RUN}")
     print("=" * 45, flush=True)
 
-    # Fetch page
     html = fetch_page()
-
-    # Extract listings
     listings = parse(html, URL)
 
     if not listings:
         raise RuntimeError(
             "No listings with parseable prices found. "
-            "Page structure may have changed. "
-            "Existing state was not modified."
+            "State unchanged."
         )
 
     qualifying = [
@@ -309,7 +284,6 @@ def main():
     print(f"Total listings parsed: {len(listings)}")
     print(f"Within Rs {MAX_PRICE:,}: {len(qualifying)}")
 
-    # Load previous state
     initial = not STATE.exists()
 
     if initial:
@@ -318,10 +292,8 @@ def main():
         previous = json.loads(
             STATE.read_text(encoding="utf-8")
         )
-
         seen = set(previous.get("seen", []))
 
-    # First successful run establishes baseline
     if initial:
         print(
             "First run: saving existing listings "
@@ -329,14 +301,12 @@ def main():
         )
 
         seen.update(item["id"] for item in listings)
-
         save_state(seen)
 
         print(f"Baseline contains {len(seen)} IDs")
         print("Monitoring initialized.")
         return
 
-    # Detect new listings
     fresh = [
         item for item in qualifying
         if item["id"] not in seen
@@ -344,7 +314,6 @@ def main():
 
     print(f"New qualifying listings: {len(fresh)}")
 
-    # Send notifications
     for item in fresh:
         message = (
             "🛵 New OLX scooter listing!\n\n"
@@ -356,19 +325,16 @@ def main():
         send_message(message)
 
         print(
-            f"Alert processed: "
-            f"{item['title']} - Rs {item['price']:,}"
+            f"Alert sent: {item['title']} "
+            f"- Rs {item['price']:,}"
         )
 
-        # Save after each successful delivery
         seen.add(item["id"])
         save_state(seen)
 
         time.sleep(0.25)
 
-    # Mark all currently visible listings as seen
     seen.update(item["id"] for item in listings)
-
     save_state(seen)
 
     print(f"Saved listing IDs: {len(seen)}")
@@ -378,7 +344,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
