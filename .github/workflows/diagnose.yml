@@ -1,61 +1,19 @@
 
-name: Diagnose OLX Connectivity
-
-on:
-  workflow_dispatch:
-
-jobs:
-  diagnose:
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-
-    steps:
-      - name: Check environment
-        run: |
-          curl --version
-          python3 --version
-
-      - name: Test general connectivity
-        run: |
-          curl -I -L --connect-timeout 5 \
-            --max-time 15 https://www.google.com/
-
-      - name: Test OLX homepage headers
+      - name: Compare HTTP response behavior
         continue-on-error: true
         run: |
-          curl -I -L --connect-timeout 5 \
-            --max-time 20 \
-            -w '\nHTTP: %{http_code} | Time: %{time_total}s\n' \
-            https://www.olx.in/
+          echo "=== Homepage GET ==="
+          curl -L -sS \
+            --connect-timeout 5 \
+            --max-time 15 \
+            -o /dev/null \
+            -w 'HTTP: %{http_code} | Time: %{time_total}s | Bytes: %{size_download}\n' \
+            https://www.olx.in/ || true
 
-      - name: Test OLX TCP and TLS
-        continue-on-error: true
-        run: |
-          python3 - <<'PY'
-          import socket
-          import ssl
-          import time
-
-          host = "www.olx.in"
-          start = time.monotonic()
-
-          try:
-              with socket.create_connection(
-                  (host, 443), timeout=10
-              ) as sock:
-                  print("TCP connected")
-
-                  context = ssl.create_default_context()
-                  with context.wrap_socket(
-                      sock, server_hostname=host
-                  ) as secure:
-                      print("TLS:", secure.version())
-                      print(
-                          "Elapsed:",
-                          round(time.monotonic() - start, 2),
-                          "seconds"
-                      )
-
-          except Exception as exc:
-              print(type(exc).__name__, str(exc))
-          PY
+          echo "=== Scooter search HEAD ==="
+          curl -I -L -sS \
+            --connect-timeout 5 \
+            --max-time 15 \
+            -o /dev/null \
+            -w 'HTTP: %{http_code} | Time: %{time_total}s\n' \
+            "https://www.olx.in/gafoor-nagar_g5327858/scooters_c1413?sorting=desc-date" || true
